@@ -243,15 +243,35 @@ from pathlib import Path
 args = sys.argv[1:]
 url = args[-1]
 method = args[args.index('-X') + 1] if '-X' in args else 'GET'
+out = Path(args[args.index('-o') + 1]) if '-o' in args else None
 calls = Path(os.environ['CALLS_OUT'])
 log = json.loads(calls.read_text()) if calls.exists() else []
-body = sys.stdin.read() if '@-' in args else None
+body = None
+for flag in ('--data-binary', '-d'):
+    if flag in args:
+        raw = args[args.index(flag) + 1]
+        if raw == '@-':
+            body = sys.stdin.read()
+        elif raw.startswith('@'):
+            body = Path(raw[1:]).read_text()
+        else:
+            body = raw
+        break
 log.append({'method': method, 'url': url, 'body': body})
 calls.write_text(json.dumps(log))
+resp, code = '{}', '201' if (method == 'POST' and url.endswith('/comments')) else '200'
 if method == 'GET' and '/comments?' in url:
     page = int(url.rsplit('page=', 1)[1])
     pages = json.loads(os.environ['COMMENT_PAGES'])
-    print(json.dumps(pages[page - 1] if page <= len(pages) else []))
+    resp = json.dumps(pages[page - 1] if page <= len(pages) else [])
+elif method == 'GET' and '/labels' in url:
+    resp = '[]'
+if out is not None:
+    out.write_text(resp)
+else:
+    sys.stdout.write(resp)
+if '-w' in args:
+    sys.stdout.write(code)
 """
 
 
@@ -270,6 +290,7 @@ class StickyComment(unittest.TestCase):
             (root / 'curl').write_text(FAKE_GITHUB)
             (root / 'curl').chmod(0o755)
             env = dict(os.environ, PATH=temp + os.pathsep + os.environ['PATH'],
+                       RUNNER_TEMP=temp,
                        GH_TOKEN='fixture', PR_NUMBER='7', REPO='fixture/repo', MODEL='glm',
                        VERDICT=verdict, CONFIDENCE='high', FINDINGS_COUNT='0',
                        REVIEW_FAILED='', FAILURE_REASON='', HEAD_SHA=sha, GITHUB_RUN_ID='42',
